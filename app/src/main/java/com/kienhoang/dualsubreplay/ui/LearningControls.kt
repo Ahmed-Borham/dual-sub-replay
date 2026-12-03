@@ -1,6 +1,10 @@
 package com.kienhoang.dualsubreplay.ui
 
 import android.content.SharedPreferences
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -8,16 +12,26 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import com.kienhoang.dualsubreplay.data.SubtitleSegment
+import kotlin.math.abs
 
 internal const val AUTO_PAUSE_PREFERENCE = "learning_auto_pause"
 internal const val TAP_PLAY_PAUSE_PREFERENCE = "learning_tap_play_pause"
 internal const val SWIPE_LINES_PREFERENCE = "learning_swipe_lines"
+internal const val HIDE_CONTROLS_PREFERENCE = "learning_hide_controls"
 private const val LEARNING_PREFERENCES_NAME = "dual_sub_preferences"
 
 /** Auto pause waits this long after the last spoken word so the word is not cut off. */
 private const val AUTO_PAUSE_TAIL_MS = 200L
+
+/** Minimum drag distance (in pixels) before a swipe on the transcript panel counts. */
+private const val PANEL_SWIPE_DISTANCE = 80f
 
 @Composable
 private fun rememberLearningFlag(key: String): State<Boolean> {
@@ -36,8 +50,8 @@ private fun rememberLearningFlag(key: String): State<Boolean> {
 }
 
 /**
- * Sends the subtitle line times and the three switches (auto pause, tap to play or pause, swipe to
- * change line) to the YouTube page. The page script does the pausing and the touch handling.
+ * Sends the subtitle line times and the switches (auto pause, tap to play or pause, swipe gestures,
+ * hide player buttons) to the YouTube page. The page script does the pausing and touch handling.
  */
 @Composable
 internal fun BindLearningControls(
@@ -48,6 +62,7 @@ internal fun BindLearningControls(
     val autoPause by rememberLearningFlag(AUTO_PAUSE_PREFERENCE)
     val tapPlayPause by rememberLearningFlag(TAP_PLAY_PAUSE_PREFERENCE)
     val swipeLines by rememberLearningFlag(SWIPE_LINES_PREFERENCE)
+    val hideControls by rememberLearningFlag(HIDE_CONTROLS_PREFERENCE)
     LaunchedEffect(
         videoId,
         segments.size,
@@ -56,9 +71,10 @@ internal fun BindLearningControls(
         autoPause,
         tapPlayPause,
         swipeLines,
+        hideControls,
     ) {
         controller.configureLearning(
-            webLearningControlsScript(segments, autoPause, tapPlayPause, swipeLines),
+            webLearningControlsScript(segments, autoPause, tapPlayPause, swipeLines, hideControls),
         )
     }
 }
@@ -70,6 +86,7 @@ internal fun LearningControlsSettings() {
     val autoPause by rememberLearningFlag(AUTO_PAUSE_PREFERENCE)
     val tapPlayPause by rememberLearningFlag(TAP_PLAY_PAUSE_PREFERENCE)
     val swipeLines by rememberLearningFlag(SWIPE_LINES_PREFERENCE)
+    val hideControls by rememberLearningFlag(HIDE_CONTROLS_PREFERENCE)
     SettingsSubheading("Learning controls")
     SettingsSwitchRow(
         title = "Auto pause",
@@ -87,11 +104,89 @@ internal fun LearningControlsSettings() {
     )
     SettingsSwitchRow(
         title = "Swipe video to change line",
-        description = "Swipe right for the previous line, left for the next one.",
+        description =
+            "Right: previous line. Left: next line. Down: repeat the line. Up: screenshot.",
         checked = swipeLines,
         onCheckedChange = { preferences.edit().putBoolean(SWIPE_LINES_PREFERENCE, it).apply() },
         testTag = "learning_swipe_lines_switch",
     )
+    SettingsSwitchRow(
+        title = "Hide player buttons",
+        description =
+            "Hides YouTube's previous, play and next buttons so subtitles stay readable. " +
+                "Needs tap to play or pause.",
+        checked = hideControls,
+        onCheckedChange = { preferences.edit().putBoolean(HIDE_CONTROLS_PREFERENCE, it).apply() },
+        testTag = "learning_hide_controls_switch",
+    )
+}
+
+/**
+ * A small on/off button for the transcript panel's header: toggles auto pause after each line.
+ * It writes the same preference as the settings switch, so both stay in sync.
+ */
+@Composable
+internal fun AutoPauseToggleButton(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences(LEARNING_PREFERENCES_NAME, 0) }
+    val autoPause by rememberLearningFlag(AUTO_PAUSE_PREFERENCE)
+    IconToggleButton(
+        checked = autoPause,
+        onCheckedChange = { preferences.edit().putBoolean(AUTO_PAUSE_PREFERENCE, it).apply() },
+        modifier = modifier,
+    ) {
+        Text(if (autoPause) "\u23F8 ON" else "\u23F8 OFF")
+    }
+}
+
+/**
+ * Tap and four-direction swipe detection for native panels (for example the transcript panel).
+ * Vertical swipes compete with list scrolling, so attach this to a header or a non-scrolling area.
+ */
+internal fun Modifier.learningGestures(
+    onTap: () -> Unit = {},
+    onSwipeLeft: () -> Unit = {},
+    onSwipeRight: () -> Unit = {},
+    onSwipeUp: () -> Unit = {},
+    onSwipeDown: () -> Unit = {},
+): Modifier =
+    composed {
+        val tap by rememberUpdatedState(onTap)
+        val left by rememberUpdatedState(onSwipeLeft)
+        val right by rememberUpdatedState(onSwipeRight)
+        val up by rememberUpdatedState(onSwipeUp)
+        val down by rememberUpdatedState(onSwipeDown)
+        this
+            .pointerInput(Unit) { detectTapGestures(onTap = { tap() }) }
+            .pointerInput(Unit) {
+                var total = Offset.Zero
+                detectDragGestures(
+                    onDragStart = { total = Offset.Zero },
+                    onDragEnd = {
+                        val horizontal = abs(total.x) > 1.5f * abs(total.y)
+                        val vertical = abs(total.y) > 1.5f * abs(total.x)
+                        when {
+                            horizontal && total.x >= PANEL_SWIPE_DISTANCE -> right()
+                            horizontal && total.x <= -PANEL_SWIPE_DISTANCE -> left()
+                            vertical && total.y >= PANEL_SWIPE_DISTANCE -> down()
+                            vertical && total.y <= -PANEL_SWIPE_DISTANCE -> up()
+                        }
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        total += amount
+                    },
+                )
+            }
+    }
+
+/**
+ * Script that sends one command to the video page: toggle, next, prev, repeat, shot or auto.
+ * Run it with the same web controller call that runs other page scripts.
+ */
+internal fun learningCommandScript(command: String): String {
+    val safe = command.filter { it.isLetter() }
+    return "(function(){var s=window.__dualSubLearning;if(s&&s.cmd){s.cmd('$safe');}})();"
 }
 
 /** The moment auto pause stops a line: just after its last spoken word, never after its display end. */
@@ -106,6 +201,7 @@ internal fun webLearningControlsScript(
     autoPause: Boolean,
     tapPlayPause: Boolean,
     swipeLines: Boolean,
+    hideControls: Boolean,
 ): String {
     val lines = StringBuilder("[")
     segments.forEachIndexed { index, segment ->
@@ -121,6 +217,7 @@ internal fun webLearningControlsScript(
             "__AUTO__" to autoPause.toString(),
             "__TAP__" to tapPlayPause.toString(),
             "__SWIPE__" to swipeLines.toString(),
+            "__HIDE__" to hideControls.toString(),
         )
     var script = LEARNING_CONTROLS_SCRIPT
     for ((placeholder, value) in values) {
@@ -132,7 +229,10 @@ internal fun webLearningControlsScript(
 /**
  * Runs inside the YouTube page. Installed once per page; later calls only replace the line times and
  * switches. Auto pause pauses at the end of the current line and rewinds to its start, so Play
- * repeats it; a swipe moves to the previous or next line, plays it and pauses at its end.
+ * repeats it. Swipe sideways: previous or next line. Swipe down: repeat the line. Swipe up: screenshot.
+ *
+ * Screenshots are handed to an optional app bridge, window.DualSubShot.save(dataUrl, fileName).
+ * Without that bridge the script falls back to a normal browser download.
  */
 private val LEARNING_CONTROLS_SCRIPT: String =
     """
@@ -142,15 +242,17 @@ private val LEARNING_CONTROLS_SCRIPT: String =
       !(host === 'youtube.com' || host.slice(-12) === '.youtube.com')) return false;
   var S = window.__dualSubLearning;
   if (!S) {
-    S = window.__dualSubLearning = { segs: [], cur: -1, lastT: -1, auto: false, tap: false, swipe: false };
+    S = window.__dualSubLearning = { segs: [], cur: -1, lastT: -1, auto: false, tap: false, swipe: false, hide: false };
     installLearning(S);
   }
   S.segs = __SEGMENTS__;
   S.auto = __AUTO__;
   S.tap = __TAP__;
   S.swipe = __SWIPE__;
+  S.hide = __HIDE__;
   S.cur = -1;
   S.lastT = -1;
+  S.apply();
   return true;
 
   function installLearning(S) {
@@ -163,6 +265,42 @@ private val LEARNING_CONTROLS_SCRIPT: String =
     function startPlaying(video) {
       var request = video.play();
       if (request && request.catch) request.catch(function() {});
+    }
+    // Small message on top of the video. In full screen only the full screen element is visible.
+    function toast(text) {
+      try {
+        var parent = document.fullscreenElement || document.webkitFullscreenElement || document.body;
+        var box = document.getElementById('dsl-toast');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'dsl-toast';
+          box.style.cssText = 'position:fixed;left:50%;top:14%;transform:translateX(-50%);' +
+            'background:rgba(0,0,0,0.72);color:#fff;font:600 14px sans-serif;padding:6px 14px;' +
+            'border-radius:16px;z-index:2147483647;pointer-events:none;';
+        }
+        if (box.parentNode !== parent) parent.appendChild(box);
+        box.textContent = text;
+        box.style.display = 'block';
+        clearTimeout(S.toastTimer);
+        S.toastTimer = setTimeout(function() { box.style.display = 'none'; }, 900);
+      } catch (e) {}
+    }
+    // Hides YouTube's centre buttons (previous, play, next), pause overlay and gradients so the
+    // subtitles stay readable. Only while tap to play or pause is on, so you can always resume.
+    function applyHide() {
+      var style = document.getElementById('dsl-style');
+      if (!style) {
+        style = document.createElement('style');
+        style.id = 'dsl-style';
+        var rules = [
+          '.player-controls-middle', '.player-controls-background', '.ytp-pause-overlay',
+          '.ytp-pause-overlay-container', '.ytp-large-play-button', '.ytp-scrim',
+          '.ytp-gradient-top', '.ytp-gradient-bottom', '.ytp-cards-teaser', '.ytp-ce-element'
+        ].map(function(item) { return 'html.dsl-hide ' + item; });
+        style.textContent = rules.join(',') + '{display:none !important;pointer-events:none !important;}';
+        (document.head || document.documentElement).appendChild(style);
+      }
+      document.documentElement.classList.toggle('dsl-hide', !!(S.hide && S.tap));
     }
     // Index of the last line that starts at or before the time, or -1 before the first line.
     function lineAt(time) {
@@ -187,6 +325,63 @@ private val LEARNING_CONTROLS_SCRIPT: String =
       video.currentTime = S.segs[target][0];
       S.lastT = video.currentTime;
       startPlaying(video);
+      toast('Line ' + (target + 1) + '/' + S.segs.length);
+    }
+    function repeatLine() {
+      var video = pageVideo();
+      if (!video || !S.segs.length) return;
+      var index = S.cur >= 0 ? S.cur : lineAt(video.currentTime);
+      if (index < 0) index = 0;
+      S.cur = index;
+      video.currentTime = S.segs[index][0];
+      S.lastT = video.currentTime;
+      startPlaying(video);
+      toast('Replaying line ' + (index + 1));
+    }
+    function toggleVideo() {
+      var video = pageVideo();
+      if (!video) return;
+      if (video.paused) startPlaying(video); else video.pause();
+    }
+    function screenshot() {
+      var video = pageVideo();
+      if (!video || !video.videoWidth || !video.videoHeight) { toast('No picture to capture'); return; }
+      var url = null;
+      try {
+        var canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        url = canvas.toDataURL('image/jpeg', 0.92);
+      } catch (e) {
+        toast('Screenshot blocked by the video');
+        return;
+      }
+      var name = 'dualsub_' + Date.now() + '.jpg';
+      try {
+        if (window.DualSubShot && window.DualSubShot.save) {
+          window.DualSubShot.save(url, name);
+          toast('Screenshot saved');
+          return;
+        }
+        var link = document.createElement('a');
+        link.href = url;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        toast('Screenshot requested');
+      } catch (e) {
+        toast('Could not save screenshot');
+      }
+    }
+    function command(name) {
+      if (name === 'toggle') toggleVideo();
+      else if (name === 'next') goToLine(1);
+      else if (name === 'prev') goToLine(-1);
+      else if (name === 'repeat') repeatLine();
+      else if (name === 'shot') screenshot();
+      else if (name === 'auto') { S.auto = !S.auto; toast(S.auto ? 'Auto pause on' : 'Auto pause off'); }
     }
     function tick() {
       if (!S.segs.length) return;
@@ -253,8 +448,17 @@ private val LEARNING_CONTROLS_SCRIPT: String =
     document.addEventListener('touchstart', function(event) {
       if (!event.touches || event.touches.length !== 1) { touch = null; return; }
       var point = event.touches[0];
-      touch = { x: point.clientX, y: point.clientY, at: Date.now(), target: event.target };
+      touch = { x: point.clientX, y: point.clientY, at: Date.now(), target: event.target, ok: undefined };
     }, true);
+    // Once a drag starts on the video, keep YouTube's own swipe actions (exit full screen, scroll) from firing.
+    document.addEventListener('touchmove', function(event) {
+      if (!touch || !S.swipe) return;
+      var point = event.touches && event.touches[0];
+      if (!point) return;
+      if (Math.abs(point.clientX - touch.x) < 20 && Math.abs(point.clientY - touch.y) < 20) return;
+      if (touch.ok === undefined) touch.ok = !!videoUnderTouch(touch);
+      if (touch.ok && event.cancelable) event.preventDefault();
+    }, { capture: true, passive: false });
     document.addEventListener('touchend', function(event) {
       var start = touch;
       touch = null;
@@ -270,6 +474,10 @@ private val LEARNING_CONTROLS_SCRIPT: String =
         goToLine(dx > 0 ? -1 : 1);
         return;
       }
+      if (S.swipe && elapsed < 900 && Math.abs(dy) >= 60 && Math.abs(dy) > 1.5 * Math.abs(dx)) {
+        if (dy > 0) repeatLine(); else screenshot();
+        return;
+      }
       if (S.tap && elapsed < 400 && Math.abs(dx) < 12 && Math.abs(dy) < 12) {
         // YouTube may already have toggled playback for this tap; only toggle if nothing changed.
         var wasPaused = video.paused;
@@ -282,6 +490,8 @@ private val LEARNING_CONTROLS_SCRIPT: String =
     }, true);
     S.tick = tick;
     S.go = goToLine;
+    S.cmd = command;
+    S.apply = applyHide;
     S.timer = setInterval(tick, 30);
   }
 })();
