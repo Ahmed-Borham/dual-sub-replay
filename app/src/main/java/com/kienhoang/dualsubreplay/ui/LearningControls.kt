@@ -3,8 +3,12 @@ package com.kienhoang.dualsubreplay.ui
 import android.content.SharedPreferences
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,8 +20,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.kienhoang.dualsubreplay.data.SubtitleSegment
 import kotlin.math.abs
 
@@ -126,16 +133,25 @@ internal fun LearningControlsSettings() {
  * It writes the same preference as the settings switch, so both stay in sync.
  */
 @Composable
-internal fun AutoPauseToggleButton(modifier: Modifier = Modifier) {
+internal fun AutoPauseToggleButton(
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 40.dp,
+    iconSize: Dp = 22.dp,
+) {
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences(LEARNING_PREFERENCES_NAME, 0) }
     val autoPause by rememberLearningFlag(AUTO_PAUSE_PREFERENCE)
     IconToggleButton(
         checked = autoPause,
         onCheckedChange = { preferences.edit().putBoolean(AUTO_PAUSE_PREFERENCE, it).apply() },
-        modifier = modifier,
+        modifier = modifier.size(buttonSize),
     ) {
-        Text(if (autoPause) "\u23F8 ON" else "\u23F8 OFF")
+        Icon(
+            Icons.Default.Pause,
+            contentDescription = if (autoPause) "Auto pause is on" else "Auto pause is off",
+            tint = if (autoPause) MaterialTheme.colorScheme.primary else Color(0xFF6E8588),
+            modifier = Modifier.size(iconSize),
+        )
     }
 }
 
@@ -231,7 +247,7 @@ internal fun webLearningControlsScript(
  * switches. Auto pause pauses at the end of the current line and rewinds to its start, so Play
  * repeats it. Swipe sideways: previous or next line. Swipe down: repeat the line. Swipe up: screenshot.
  *
- * Screenshots are handed to an optional app bridge, window.DualSubShot.save(dataUrl, fileName).
+ * Screenshots are handed to the app through window.DualSubShot.postMessage(fileName + '|' + dataUrl).
  * Without that bridge the script falls back to a normal browser download.
  */
 private val LEARNING_CONTROLS_SCRIPT: String =
@@ -359,18 +375,11 @@ private val LEARNING_CONTROLS_SCRIPT: String =
       }
       var name = 'dualsub_' + Date.now() + '.jpg';
       try {
-        if (window.DualSubShot && window.DualSubShot.save) {
-          window.DualSubShot.save(url, name);
-          toast('Screenshot saved');
+        if (window.DualSubShot && window.DualSubShot.postMessage) {
+          window.DualSubShot.postMessage(name + '|' + url);
           return;
         }
-        var link = document.createElement('a');
-        link.href = url;
-        link.download = name;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        toast('Screenshot requested');
+        toast('Screenshots are not supported by this WebView');
       } catch (e) {
         toast('Could not save screenshot');
       }
@@ -431,7 +440,7 @@ private val LEARNING_CONTROLS_SCRIPT: String =
       var screenBox = fullscreenBox();
       var onPicture = contains(picture, start.x, start.y);
       if (!onPicture && !(screenBox && contains(screenBox, start.x, start.y))) return null;
-      if (onPicture) {
+      if (onPicture && !screenBox) {
         var fraction = (start.y - picture.top) / picture.height;
         if (fraction < 0.08 || fraction > 0.82) return null;
       }
@@ -488,6 +497,10 @@ private val LEARNING_CONTROLS_SCRIPT: String =
         }, 160);
       }
     }, true);
+    function resetState() { touch = null; S.cur = -1; S.lastT = -1; applyHide(); }
+    document.addEventListener('visibilitychange', resetState);
+    window.addEventListener('focus', resetState);
+    window.addEventListener('pageshow', resetState);
     S.tick = tick;
     S.go = goToLine;
     S.cmd = command;

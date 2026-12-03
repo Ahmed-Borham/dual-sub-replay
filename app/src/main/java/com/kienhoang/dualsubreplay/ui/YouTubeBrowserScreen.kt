@@ -2,9 +2,16 @@ package com.kienhoang.dualsubreplay.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.util.Base64
+import android.widget.Toast
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -213,6 +220,53 @@ private data class WebFullscreenSession(
     val callback: WebChromeClient.CustomViewCallback,
 )
 
+private const val SCREENSHOT_MAX_CHARS = 12_000_000
+
+/** Saves "name|data:image/jpeg;base64,..." from the page to Pictures/DualSub (Android 10 and newer). */
+private fun saveVideoScreenshot(
+    context: android.content.Context,
+    message: String,
+) {
+    val main = Handler(Looper.getMainLooper())
+    fun say(text: String) = main.post { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        say("Screenshots need Android 10 or newer")
+        return
+    }
+    val split = message.indexOf('|')
+    val comma = message.indexOf(',')
+    if (split <= 0 || comma < split || message.length > SCREENSHOT_MAX_CHARS) {
+        say("Could not save screenshot")
+        return
+    }
+    val name =
+        message.substring(0, split)
+            .filter { it.isLetterOrDigit() || it == '_' || it == '.' }
+            .ifEmpty { "dualsub.jpg" }
+    Thread {
+        val saved =
+            runCatching {
+                val bytes = Base64.decode(message.substring(comma + 1), Base64.DEFAULT)
+                val values =
+                    ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/DualSub")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                val resolver = context.contentResolver
+                val uri =
+                    resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: error("no uri")
+                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("no stream")
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }.isSuccess
+        say(if (saved) "Screenshot saved to Pictures/DualSub" else "Could not save screenshot")
+    }.start()
+}
+
 internal class YouTubeWebController {
     private var bindingToken: Any? = null
     private var replayAction: ((Float) -> Unit)? = null
@@ -233,6 +287,11 @@ internal class YouTubeWebController {
     }
 
     fun learningScriptOrNull(): String? = learningScript
+
+    /** Sends one learning command (toggle, next, prev, repeat, shot, auto) to the video page. */
+    fun sendLearningCommand(command: String) {
+        scriptAction?.invoke(learningCommandScript(command))
+    }
 
     fun pause() {
         pendingClip = null
@@ -399,6 +458,18 @@ internal fun SingleYouTubePage(
                     WEB_KEEP_PLAYING_WHEN_HIDDEN_SCRIPT,
                     YOUTUBE_DOCUMENT_START_ORIGINS,
                 )
+            }
+
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                // Only YouTube pages may hand a screenshot to the app.
+                WebViewCompat.addWebMessageListener(
+                    this,
+                    "DualSubShot",
+                    YOUTUBE_DOCUMENT_START_ORIGINS,
+                ) { _, message, _, isMainFrame, _ ->
+                    val data = message.data
+                    if (isMainFrame && data != null) saveVideoScreenshot(context.applicationContext, data)
+                }
             }
 
             webViewClient = object : WebViewClient() {

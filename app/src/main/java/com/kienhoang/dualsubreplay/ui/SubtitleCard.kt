@@ -3,7 +3,9 @@ package com.kienhoang.dualsubreplay.ui
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,12 +48,15 @@ import com.kienhoang.dualsubreplay.data.LanguageAwareTokenizer
 import com.kienhoang.dualsubreplay.data.SubtitleSegment
 import com.kienhoang.dualsubreplay.data.WordTap
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CompactSubtitleCard(
     segment: SubtitleSegment,
     active: Boolean,
     fontScale: Float,
     onReplay: () -> Unit,
+    /** When set, a single tap runs this and onReplay needs a double tap. */
+    onTap: (() -> Unit)? = null,
     activeWordIndex: Int = -1,
     originalColor: Color = subtitleColor(DEFAULT_ORIGINAL_COLOR_KEY),
     translatedColor: Color = subtitleColor(DEFAULT_TRANSLATED_COLOR_KEY),
@@ -76,7 +81,13 @@ internal fun CompactSubtitleCard(
             Modifier
                 .fillMaxWidth()
                 .semantics { stateDescription = rowState }
-                .clickable(enabled = replayEnabled, onClick = onReplay),
+                .then(
+                    if (onTap != null) {
+                        Modifier.combinedClickable(enabled = replayEnabled, onClick = onTap, onDoubleClick = onReplay)
+                    } else {
+                        Modifier.clickable(enabled = replayEnabled, onClick = onReplay)
+                    },
+                ),
         border =
             BorderStroke(
                 width = if (active) 2.dp else 1.dp,
@@ -132,7 +143,7 @@ internal fun CompactSubtitleCard(
                         targetLanguage,
                         isDownloadingTranslationModel,
                         onWordClick,
-                        onReplay,
+                        onTap ?: onReplay,
                     )
                 }
                 if (showTranslation) {
@@ -152,7 +163,7 @@ internal fun CompactSubtitleCard(
                         targetLanguage,
                         stringResource(pendingTranslationTextRes(isDownloadingTranslationModel, translationUnavailable)),
                         onWordClick,
-                        onReplay,
+                        onTap ?: onReplay,
                     )
                 }
             }

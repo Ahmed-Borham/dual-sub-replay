@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
@@ -59,6 +60,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -410,6 +413,7 @@ private fun DualSubExperience(
                             onReplay = { segment ->
                                 webController.replayFrom(segment.startMs / 1_000f)
                             },
+                            onCommand = { webController.sendLearningCommand(it) },
                         )
                     }
                 }
@@ -426,6 +430,7 @@ private fun DualSubExperience(
                             onReplay = { segment ->
                                 webController.replayFrom(segment.startMs / 1_000f)
                             },
+                            onCommand = { webController.sendLearningCommand(it) },
                         )
                     }
                     if (configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
@@ -543,37 +548,18 @@ private fun SubtitlePanel(
     onRetry: () -> Unit,
     onWordClick: (WordTap) -> Unit = {},
     onReplay: (SubtitleSegment) -> Unit,
+    onCommand: (String) -> Unit = {},
 ) {
     var panelOffsetY by remember { mutableFloatStateOf(0f) }
     var panelHeightPx by remember { mutableFloatStateOf(0f) }
-    val minimumDismissDistancePx = with(LocalDensity.current) { 72.dp.toPx() }
-    val scope = rememberCoroutineScope()
-    val dragState = rememberDraggableState { delta ->
-        val maximum = panelHeightPx.takeIf { it > 0f } ?: Float.MAX_VALUE
-        panelOffsetY = (panelOffsetY + delta).coerceIn(0f, maximum)
-    }
     val headerDragModifier = Modifier
         .testTag("subtitle_panel_drag_handle")
-        .draggable(
-            state = dragState,
-            orientation = Orientation.Vertical,
-            onDragStopped = { velocity ->
-                val hide = shouldHideSubtitlePanel(
-                    dragOffsetPx = panelOffsetY,
-                    panelHeightPx = panelHeightPx,
-                    velocityPxPerSecond = velocity,
-                    minimumDistancePx = minimumDismissDistancePx,
-                )
-                scope.launch {
-                    val target = if (hide) panelHeightPx.coerceAtLeast(panelOffsetY) else 0f
-                    animate(
-                        initialValue = panelOffsetY,
-                        targetValue = target,
-                        animationSpec = tween(durationMillis = if (hide) 160 else 220),
-                    ) { value, _ -> panelOffsetY = value }
-                    if (hide) onHide()
-                }
-            },
+        .learningGestures(
+            onTap = { onCommand("toggle") },
+            onSwipeLeft = { onCommand("next") },
+            onSwipeRight = { onCommand("prev") },
+            onSwipeUp = { onCommand("shot") },
+            onSwipeDown = { onCommand("repeat") },
         )
 
     Surface(
@@ -630,6 +616,7 @@ private fun SubtitlePanel(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    AutoPauseToggleButton()
                     IconButton(onClick = onSettings) {
                         Icon(
                             Icons.Default.Settings,
@@ -653,7 +640,7 @@ private fun SubtitlePanel(
                     state.liveFallback -> LiveSubtitlePanel(state, onRetry, onWordClick)
                     state.errorMessage != null -> CompactErrorPanel(state.errorMessage, onRetry)
                     state.segments.isEmpty() -> CompactLoadingPanel(state.statusMessage ?: stringResource(R.string.player_loading_captions))
-                    else -> TranslatedSubtitleTimeline(state, onWordClick, onReplay)
+                    else -> TranslatedSubtitleTimeline(state, onWordClick, onReplay, onCommand)
                 }
             }
         }
@@ -744,35 +731,17 @@ private fun SideSubtitlePanel(
     onRetry: () -> Unit,
     onWordClick: (WordTap) -> Unit = {},
     onReplay: (SubtitleSegment) -> Unit,
+    onCommand: (String) -> Unit = {},
 ) {
     var panelOffsetX by remember { mutableFloatStateOf(0f) }
     var panelWidthPx by remember { mutableFloatStateOf(0f) }
-    val minimumDismissDistancePx = with(LocalDensity.current) { 72.dp.toPx() }
-    val scope = rememberCoroutineScope()
-    val dragState = rememberDraggableState { delta ->
-        val maximum = panelWidthPx.takeIf { it > 0f } ?: Float.MAX_VALUE
-        panelOffsetX = (panelOffsetX + delta).coerceIn(0f, maximum)
-    }
     val headerDragModifier = Modifier
-        .draggable(
-            state = dragState,
-            orientation = Orientation.Horizontal,
-            onDragStopped = { velocity ->
-                val hide = shouldCollapseSidePanel(
-                    dragOffsetPx = panelOffsetX,
-                    velocityPxPerSecond = velocity,
-                    minimumDistancePx = minimumDismissDistancePx,
-                )
-                scope.launch {
-                    val target = if (hide) panelWidthPx.coerceAtLeast(panelOffsetX) else 0f
-                    animate(
-                        initialValue = panelOffsetX,
-                        targetValue = target,
-                        animationSpec = tween(durationMillis = if (hide) 160 else 220),
-                    ) { value, _ -> panelOffsetX = value }
-                    if (hide) onHide()
-                }
-            },
+        .learningGestures(
+            onTap = { onCommand("toggle") },
+            onSwipeLeft = { onCommand("next") },
+            onSwipeRight = { onCommand("prev") },
+            onSwipeUp = { onCommand("shot") },
+            onSwipeDown = { onCommand("repeat") },
         )
 
     Surface(
@@ -813,6 +782,7 @@ private fun SideSubtitlePanel(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    AutoPauseToggleButton(buttonSize = 36.dp, iconSize = 20.dp)
                     IconButton(onClick = onSettings, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Default.Settings,
@@ -837,7 +807,7 @@ private fun SideSubtitlePanel(
                 state.liveFallback -> LiveSubtitlePanel(state, onRetry, onWordClick)
                 state.errorMessage != null -> CompactErrorPanel(state.errorMessage, onRetry)
                 state.segments.isEmpty() -> CompactLoadingPanel(state.statusMessage ?: stringResource(R.string.player_loading_captions))
-                else -> TranslatedSubtitleTimeline(state, onWordClick, onReplay)
+                else -> TranslatedSubtitleTimeline(state, onWordClick, onReplay, onCommand)
             }
         }
     }
@@ -848,7 +818,9 @@ internal fun SubtitleTimeline(
     state: DualSubUiState,
     onWordClick: (WordTap) -> Unit = {},
     onReplay: (SubtitleSegment) -> Unit,
+    onCommand: (String) -> Unit = {},
 ) {
+    val latestCommand by rememberUpdatedState(onCommand)
     // When the panel is recreated after being closed, start the lazy list at the
     // current transcript row instead of item 0. This prevents long videos from
     // visibly walking through hundreds of rows before catching up.
@@ -900,7 +872,21 @@ internal fun SubtitleTimeline(
     val originalColor = effectiveOriginalColor(state)
     val translatedColor = effectiveTranslatedColor(state)
     val highlightColor = effectiveHighlightColor(state)
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            // Sideways swipes move between lines; up and down still scroll the list.
+            .pointerInput(Unit) {
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = {
+                        if (total >= 80f) latestCommand("prev") else if (total <= -80f) latestCommand("next")
+                    },
+                    onHorizontalDrag = { _, amount -> total += amount },
+                )
+            },
+    ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -916,6 +902,8 @@ internal fun SubtitleTimeline(
                     active = active,
                     fontScale = state.fontScale,
                     onReplay = { onReplay(segment) },
+                    // One tap plays or pauses; double tap replays this line.
+                    onTap = { latestCommand("toggle") },
                     // Only the active row draws the spoken word. Giving the others a constant lets them
                     // skip recomposition each time the highlighted word moves.
                     activeWordIndex = if (active) activeWordIndex else -1,
@@ -1086,8 +1074,9 @@ internal fun TranslatedSubtitleTimeline(
     state: DualSubUiState,
     onWordClick: (WordTap) -> Unit,
     onReplay: (SubtitleSegment) -> Unit,
+    onCommand: (String) -> Unit = {},
 ) {
-    SubtitleTimeline(state, onWordClick = onWordClick, onReplay = onReplay)
+    SubtitleTimeline(state, onWordClick = onWordClick, onReplay = onReplay, onCommand = onCommand)
 }
 
 @Composable
