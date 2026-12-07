@@ -470,6 +470,14 @@ internal fun SingleYouTubePage(
                     val data = message.data
                     if (isMainFrame && data != null) saveVideoScreenshot(context.applicationContext, data)
                 }
+                WebViewCompat.addWebMessageListener(
+                    this,
+                    "DualSubCmd",
+                    YOUTUBE_DOCUMENT_START_ORIGINS,
+                ) { _, message, _, isMainFrame, _ ->
+                    val data = message.data
+                    if (isMainFrame && data != null) toggleLearningSwitch(context.applicationContext, data)
+                }
             }
 
             webViewClient = object : WebViewClient() {

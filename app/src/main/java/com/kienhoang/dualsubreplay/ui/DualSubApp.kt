@@ -7,6 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
@@ -550,16 +552,21 @@ private fun SubtitlePanel(
     onReplay: (SubtitleSegment) -> Unit,
     onCommand: (String) -> Unit = {},
 ) {
+    val panelGestures by rememberPanelGestureActions()
+    val gestureContext = LocalContext.current
+    val onGesture: (String) -> Unit = { kind ->
+        runLearningAction(gestureContext, panelGestures[kind] ?: "none", onCommand)
+    }
     var panelOffsetY by remember { mutableFloatStateOf(0f) }
     var panelHeightPx by remember { mutableFloatStateOf(0f) }
     val headerDragModifier = Modifier
         .testTag("subtitle_panel_drag_handle")
         .learningGestures(
-            onTap = { onCommand("toggle") },
-            onSwipeLeft = { onCommand("next") },
-            onSwipeRight = { onCommand("prev") },
-            onSwipeUp = { onCommand("shot") },
-            onSwipeDown = { onCommand("repeat") },
+            onTap = { onGesture("tap") },
+            onSwipeLeft = { onGesture("left") },
+            onSwipeRight = { onGesture("right") },
+            onSwipeUp = { onGesture("up") },
+            onSwipeDown = { onGesture("down") },
         )
 
     Surface(
@@ -617,6 +624,7 @@ private fun SubtitlePanel(
                         )
                     }
                     AutoPauseToggleButton()
+                    AutoRepeatToggleButton()
                     IconButton(onClick = onSettings) {
                         Icon(
                             Icons.Default.Settings,
@@ -640,7 +648,7 @@ private fun SubtitlePanel(
                     state.liveFallback -> LiveSubtitlePanel(state, onRetry, onWordClick)
                     state.errorMessage != null -> CompactErrorPanel(state.errorMessage, onRetry)
                     state.segments.isEmpty() -> CompactLoadingPanel(state.statusMessage ?: stringResource(R.string.player_loading_captions))
-                    else -> TranslatedSubtitleTimeline(state, onWordClick, onReplay, onCommand)
+                    else -> TranslatedSubtitleTimeline(state, onWordClick, onReplay, onGesture)
                 }
             }
         }
@@ -733,15 +741,20 @@ private fun SideSubtitlePanel(
     onReplay: (SubtitleSegment) -> Unit,
     onCommand: (String) -> Unit = {},
 ) {
+    val panelGestures by rememberPanelGestureActions()
+    val gestureContext = LocalContext.current
+    val onGesture: (String) -> Unit = { kind ->
+        runLearningAction(gestureContext, panelGestures[kind] ?: "none", onCommand)
+    }
     var panelOffsetX by remember { mutableFloatStateOf(0f) }
     var panelWidthPx by remember { mutableFloatStateOf(0f) }
     val headerDragModifier = Modifier
         .learningGestures(
-            onTap = { onCommand("toggle") },
-            onSwipeLeft = { onCommand("next") },
-            onSwipeRight = { onCommand("prev") },
-            onSwipeUp = { onCommand("shot") },
-            onSwipeDown = { onCommand("repeat") },
+            onTap = { onGesture("tap") },
+            onSwipeLeft = { onGesture("left") },
+            onSwipeRight = { onGesture("right") },
+            onSwipeUp = { onGesture("up") },
+            onSwipeDown = { onGesture("down") },
         )
 
     Surface(
@@ -783,6 +796,7 @@ private fun SideSubtitlePanel(
                         )
                     }
                     AutoPauseToggleButton(buttonSize = 36.dp, iconSize = 20.dp)
+                    AutoRepeatToggleButton(buttonSize = 36.dp, iconSize = 20.dp)
                     IconButton(onClick = onSettings, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Default.Settings,
@@ -807,7 +821,7 @@ private fun SideSubtitlePanel(
                 state.liveFallback -> LiveSubtitlePanel(state, onRetry, onWordClick)
                 state.errorMessage != null -> CompactErrorPanel(state.errorMessage, onRetry)
                 state.segments.isEmpty() -> CompactLoadingPanel(state.statusMessage ?: stringResource(R.string.player_loading_captions))
-                else -> TranslatedSubtitleTimeline(state, onWordClick, onReplay, onCommand)
+                else -> TranslatedSubtitleTimeline(state, onWordClick, onReplay, onGesture)
             }
         }
     }
@@ -881,12 +895,15 @@ internal fun SubtitleTimeline(
                 detectHorizontalDragGestures(
                     onDragStart = { total = 0f },
                     onDragEnd = {
-                        if (total >= 80f) latestCommand("prev") else if (total <= -80f) latestCommand("next")
+                        if (total >= 80f) latestCommand("right") else if (total <= -80f) latestCommand("left")
                     },
                     onHorizontalDrag = { _, amount -> total += amount },
                 )
-            },
+            }
+            // Taps in the gaps between cards also play or pause (cards handle their own taps).
+            .pointerInput(Unit) { detectTapGestures(onTap = { latestCommand("tap") }) },
     ) {
+        SelectionContainer {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -903,7 +920,7 @@ internal fun SubtitleTimeline(
                     fontScale = state.fontScale,
                     onReplay = { onReplay(segment) },
                     // One tap plays or pauses; double tap replays this line.
-                    onTap = { latestCommand("toggle") },
+                    onTap = { latestCommand("tap") },
                     // Only the active row draws the spoken word. Giving the others a constant lets them
                     // skip recomposition each time the highlighted word moves.
                     activeWordIndex = if (active) activeWordIndex else -1,
@@ -921,6 +938,7 @@ internal fun SubtitleTimeline(
                     onWordClick = onWordClick,
                 )
             }
+        }
         }
         JumpBackPill(
             listState = listState,
