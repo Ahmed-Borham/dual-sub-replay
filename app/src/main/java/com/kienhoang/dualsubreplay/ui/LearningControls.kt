@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +67,7 @@ internal val GESTURE_ACTIONS: List<Pair<String, String>> =
         "next" to "Next line",
         "repeat" to "Repeat this line",
         "shot" to "Screenshot",
+        "save" to "Save this line",
         "auto" to "Turn auto pause on / off",
         "rep" to "Turn auto repeat on / off",
         "back5" to "Back 5 seconds",
@@ -206,6 +208,10 @@ internal fun BindLearningControls(
     val swipeLines by rememberLearningFlag(SWIPE_LINES_PREFERENCE)
     val hideControls by rememberLearningFlag(HIDE_CONTROLS_PREFERENCE)
     val gestures by rememberGestureState { gestureJson(it) }
+    SideEffect {
+        LearningSession.segments = segments
+        LearningSession.videoId = videoId
+    }
     LaunchedEffect(
         videoId,
         segments.size,
@@ -287,6 +293,10 @@ internal fun LearningControlsSettings() {
             GestureActionPicker(kindLabel, gesturePrefKey(gestureContext, kind), DEFAULT_GESTURES.getValue(kind))
         }
     }
+    var showSavedLines by remember { mutableStateOf(false) }
+    val savedLines by rememberSavedLines()
+    TextButton(onClick = { showSavedLines = true }) { Text("Saved lines (${savedLines.size})") }
+    if (showSavedLines) SavedLinesDialog(onDismiss = { showSavedLines = false })
     TextButton(
         onClick = {
             val editor = preferences.edit()
@@ -649,12 +659,20 @@ private val LEARNING_CONTROLS_SCRIPT: String =
       else if (name === 'prev') goToLine(-1);
       else if (name === 'repeat') repeatLine();
       else if (name === 'shot') screenshot();
+      else if (name === 'save') saveLine();
       else if (name === 'back5') seekBy(-5);
       else if (name === 'fwd5') seekBy(5);
       else if (name === 'slower') changeSpeed(-0.25);
       else if (name === 'faster') changeSpeed(0.25);
       else if (name === 'auto') { if (!bridge('auto')) { S.auto = !S.auto; toast(S.auto ? 'Auto pause on' : 'Auto pause off'); } }
       else if (name === 'rep') { if (!bridge('rep')) { S.rep = !S.rep; toast(S.rep ? 'Auto repeat on' : 'Auto repeat off'); } }
+    }
+    function saveLine() {
+      var video = pageVideo();
+      if (!video || !S.segs.length) { toast('No subtitle line to save'); return; }
+      var index = S.cur >= 0 ? S.cur : lineAt(video.currentTime);
+      if (index < 0) { toast('No subtitle line to save'); return; }
+      if (!bridge('save:' + index)) toast('Saving is not supported by this WebView');
     }
     function perform(name) { if (name && name !== 'none') command(name); }
     function tick() {

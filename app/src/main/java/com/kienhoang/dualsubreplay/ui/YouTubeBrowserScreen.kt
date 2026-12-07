@@ -476,7 +476,7 @@ internal fun SingleYouTubePage(
                     YOUTUBE_DOCUMENT_START_ORIGINS,
                 ) { _, message, _, isMainFrame, _ ->
                     val data = message.data
-                    if (isMainFrame && data != null) toggleLearningSwitch(context.applicationContext, data)
+                    if (isMainFrame && data != null) handleLearningCommand(context.applicationContext, data)
                 }
             }
 

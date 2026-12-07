@@ -625,6 +625,7 @@ private fun SubtitlePanel(
                     }
                     AutoPauseToggleButton()
                     AutoRepeatToggleButton()
+                    SaveLineButton(onSave = { onCommand("save") })
                     IconButton(onClick = onSettings) {
                         Icon(
                             Icons.Default.Settings,
@@ -797,6 +798,7 @@ private fun SideSubtitlePanel(
                     }
                     AutoPauseToggleButton(buttonSize = 36.dp, iconSize = 20.dp)
                     AutoRepeatToggleButton(buttonSize = 36.dp, iconSize = 20.dp)
+                    SaveLineButton(onSave = { onCommand("save") }, buttonSize = 36.dp, iconSize = 20.dp)
                     IconButton(onClick = onSettings, modifier = Modifier.size(36.dp)) {
                         Icon(
                             Icons.Default.Settings,
